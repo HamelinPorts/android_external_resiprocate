@@ -2752,7 +2752,8 @@ TransactionState::sendToTU(TransactionMessage* msg)
             // blacklist last target.
             // .bwc. If there is no Retry-After, we do not blacklist
             // (see RFC 3261 sec 21.5.4 para 1)
-            if(sipMsg->exists(resip::h_RetryAfter) && 
+            // Registration backoff must not disable calls through the same proxy.
+            if(sipMsg->method() != REGISTER && sipMsg->exists(resip::h_RetryAfter) &&
                sipMsg->const_header(resip::h_RetryAfter).isWellFormed())
             {
                unsigned int relativeExpiry= sipMsg->const_header(resip::h_RetryAfter).value();
