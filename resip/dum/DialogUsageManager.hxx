@@ -5,6 +5,7 @@
 #include <set>
 #include <map>
 #include <utility>
+#include <atomic>
 
 #include "resip/stack/Headers.hxx"
 #include "resip/dum/EventDispatcher.hxx"
@@ -133,6 +134,13 @@ class DialogUsageManager : public HandleManager, public TransactionUser
       void setAppDialogSetFactory(std::unique_ptr<AppDialogSetFactory>) noexcept;
 
       void setMasterProfile(const std::shared_ptr<MasterProfile>& masterProfile);
+      // Diagnostic configuration only; zero leaves other DUM consumers unchanged.
+      void setDialogDiagnosticPorts(int serverPort, int clientPort)
+      { mDiagnosticPorts.store((static_cast<unsigned int>(serverPort) << 16) |
+                               static_cast<unsigned int>(clientPort), std::memory_order_relaxed); }
+      // Carrier interop is opt-in for this application's UAS dialogs only.
+      void setMissingToTagInterop(bool enabled)
+      { mMissingToTagInterop.store(enabled, std::memory_order_relaxed); }
       std::shared_ptr<MasterProfile>& getMasterProfile();
       std::shared_ptr<UserProfile>& getMasterUserProfile();
       
@@ -467,6 +475,8 @@ class DialogUsageManager : public HandleManager, public TransactionUser
       BaseCreator* findCreator(const DialogId& id);
 
       void processRequest(const SipMessage& request);
+      void logIncomingDialogDiagnostic(const SipMessage& request);
+      Dialog* findMissingToTagDialog(const SipMessage& request);
       void processResponse(const SipMessage& response);
       bool validateRequestURI(const SipMessage& request);
       bool validateRequiredOptions(const SipMessage& request);
@@ -506,6 +516,8 @@ class DialogUsageManager : public HandleManager, public TransactionUser
       
       typedef HashMap<DialogSetId, DialogSet*> DialogSetMap;
       DialogSetMap mDialogSetMap;
+      std::atomic<unsigned int> mDiagnosticPorts{0};
+      std::atomic<bool> mMissingToTagInterop{false};
 
       std::shared_ptr<MasterProfile> mMasterProfile;
       std::shared_ptr<UserProfile> mMasterUserProfile;

@@ -106,6 +106,8 @@ SipMessage::clear(bool leaveResponseStuff)
    if(!leaveResponseStuff)
    {
       memset(mHeaderIndices,0,sizeof(mHeaderIndices));
+      mRawToHeaderCount = 0;
+      mCompactToHeader = false;
       clearHeaders();
       
       // !bwc! The "invalid" 0 index.
@@ -137,6 +139,8 @@ SipMessage::init(const SipMessage& rhs)
    mRequest = rhs.mRequest;
    mResponse = rhs.mResponse;
    mInvalid = rhs.mInvalid;
+   mRawToHeaderCount = rhs.mRawToHeaderCount;
+   mCompactToHeader = rhs.mCompactToHeader;
    if(!rhs.mReason)
    {
       mReason=0;
@@ -1204,6 +1208,12 @@ void
 SipMessage::addHeader(Headers::Type header, const char* headerName, int headerLen, 
                       const char* start, int len)
 {
+   if (header == Headers::To)
+   {
+      if (mRawToHeaderCount < 2) ++mRawToHeaderCount;
+      mCompactToHeader = mCompactToHeader ||
+            (headerLen == 1 && (headerName[0] == 't' || headerName[0] == 'T'));
+   }
    if (header != Headers::UNKNOWN)
    {
       resip_assert(header >= Headers::UNKNOWN && header < Headers::MAX_HEADERS);

@@ -28,6 +28,7 @@
 #include "resip/dum/DialogEventStateManager.hxx"
 #include "resip/dum/DialogEventHandler.hxx"
 #include "resip/dum/DialogUsageManager.hxx"
+#include "resip/stack/ExtensionParameter.hxx"
 #include "resip/dum/ClientPagerMessage.hxx"
 #include "resip/dum/DumException.hxx"
 #include "resip/dum/DumShutdownHandler.hxx"
@@ -1682,6 +1683,7 @@ DialogUsageManager::incomingProcess(std::unique_ptr<Message> msg)
                   return;
                }
             }
+            logIncomingDialogDiagnostic(*sipMsg);
             processRequest(*sipMsg);
          }
          else
@@ -2018,6 +2020,69 @@ DialogUsageManager::validateAccept(const SipMessage& request)
    return false;
 }
 
+void
+DialogUsageManager::logIncomingDialogDiagnostic(const SipMessage& request)
+{
+   try
+   {
+      const unsigned int ports = mDiagnosticPorts.load(std::memory_order_relaxed);
+      if (!ports) return;
+      const MethodTypes method = request.method();
+      if (method != INVITE && method != ACK && method != BYE && method != CANCEL &&
+          method != PRACK && method != UPDATE && method != INFO) return;
+      bool known = false, live = false, fromMatches = false, dialogMatches = false;
+      const Data& callId = request.header(h_CallId).value();
+      const bool hasToTag = request.header(h_To).exists(p_tag);
+      const bool hasFromTag = request.header(h_From).exists(p_tag);
+      const NameAddr& to = request.header(h_To);
+      const bool uriTag = to.uri().exists(ExtensionParameter("tag"));
+      const bool toParams = to.numKnownParams() != 0 || to.numUnknownParams() != 0;
+      for (const auto& entry : mDialogSetMap)
+      {
+         if (entry.first.getCallId() != callId) continue;
+         known = true;
+         for (const auto& dialogEntry : entry.second->mDialogs)
+         {
+            auto session = dialogEntry.second->getInviteSession();
+            if (!session.isValid() || session->isTerminated()) continue;
+            live = true;
+            const auto& id = dialogEntry.second->getId();
+            const bool from = hasFromTag && request.header(h_From).param(p_tag) == id.getRemoteTag();
+            fromMatches = fromMatches || from;
+            dialogMatches = dialogMatches || (from && hasToTag &&
+                  request.header(h_To).param(p_tag) == id.getLocalTag());
+         }
+      }
+      const auto& received = request.getReceivedTransportTuple();
+      const int port = received.getPort();
+      const bool protectedPort = port > 0 &&
+            (static_cast<unsigned int>(port) == (ports >> 16) ||
+             static_cast<unsigned int>(port) == (ports & 0xffff));
+      InfoLog(<< "F0 RX method=" << getMethodName(method)
+              << " hasToTag=" << hasToTag << " callIdKnown=" << known
+              << " liveSession=" << live << " fromTagMatches=" << fromMatches
+              << " dialogMatched=" << dialogMatches
+              << " cseq=" << request.header(h_CSeq).sequence()
+              << " transport=" << static_cast<int>(received.getType())
+              << " protectedPort=" << protectedPort
+              << " toUriTag=" << uriTag
+              << " compactTo=" << request.hasCompactToHeader()
+              << " multipleTo=" << request.hasMultipleToHeaders()
+              << " toParams=" << toParams
+              << " hasRoute=" << request.exists(h_Routes)
+              << " hasRecordRoute=" << request.exists(h_RecordRoutes));
+   }
+   catch (const BaseException&)
+   {
+      // LazyParser marks a failed parse; never hide that failure from DUM.
+      throw;
+   }
+   catch (...)
+   {
+      try { InfoLog(<< "F0 RX diagnosticUnavailable=1"); } catch (...) {}
+   }
+}
+
 bool
 DialogUsageManager::mergeRequest(const SipMessage& request)
 {
@@ -2039,6 +2104,62 @@ DialogUsageManager::mergeRequest(const SipMessage& request)
    return false;
 }
 
+Dialog*
+DialogUsageManager::findMissingToTagDialog(const SipMessage& request)
+{
+   if (!mMissingToTagInterop.load(std::memory_order_relaxed) ||
+       !request.isExternal() || request.hasMultipleToHeaders() ||
+       request.header(h_To).exists(p_tag) || !request.header(h_From).exists(p_tag) ||
+       request.header(h_From).param(p_tag).empty()) return nullptr;
+
+   const MethodTypes method = request.method();
+   // CANCEL is a transaction operation: retain TransactionController/mCancelMap.
+   if (method != ACK && method != INVITE && method != BYE && method != UPDATE &&
+       method != INFO && method != PRACK) return nullptr;
+
+   const Data& callId = request.header(h_CallId).value();
+   const Data& fromTag = request.header(h_From).param(p_tag);
+   Dialog* match = nullptr;
+   for (const auto& set : mDialogSetMap)
+   {
+      if (set.first.getCallId() != callId) continue;
+      for (const auto& entry : set.second->mDialogs)
+      {
+         Dialog* dialog = entry.second;
+         auto* session = dynamic_cast<ServerInviteSession*>(dialog->mInviteSession);
+         if (!session || dialog->isDestroying() || session->isTerminated() ||
+             dialog->getId().getRemoteTag() != fromTag) continue;
+         if (match) return nullptr; // Never disambiguate by Call-ID, URI or CSeq.
+         match = dialog;
+      }
+   }
+   if (!match || match->getId().getLocalTag().empty()) return nullptr;
+
+   const Uri& toUri = request.header(h_To).uri();
+   const ExtensionParameter uriTag("tag");
+   if (toUri.exists(uriTag) && toUri.param(uriTag) != match->getId().getLocalTag())
+      return nullptr;
+
+   InviteSession* session = match->mInviteSession;
+   const unsigned int cseq = request.header(h_CSeq).sequence();
+   if (method == ACK)
+   {
+      // A 2xx ACK must acknowledge the actual INVITE response, never just the dialog.
+      if (!session->mInvite200) return nullptr;
+      const SipMessage& response = *session->mInvite200;
+      if (response.header(h_CSeq).method() != INVITE ||
+          cseq != response.header(h_CSeq).sequence()) return nullptr;
+   }
+   else
+   {
+      if (cseq <= match->mRemoteCSeq ||
+          request.getTransactionId() == match->mDialogSet.mCancelKey) return nullptr;
+      if (method == INVITE && !session->isConnected()) return nullptr;
+      if (method != PRACK && !session->isAccepted()) return nullptr;
+   }
+   return match;
+}
+
 void
 DialogUsageManager::processRequest(const SipMessage& request)
 {
@@ -2057,6 +2178,18 @@ DialogUsageManager::processRequest(const SipMessage& request)
    if (request.header(h_RequestLine).method() == PUBLISH)
    {
       processPublish(request);
+      return;
+   }
+
+   if (Dialog* dialog = findMissingToTagDialog(request))
+   {
+      SipMessage normalized(request);
+      normalized.header(h_To).param(p_tag) = dialog->getId().getLocalTag();
+      InfoLog(<< "F1 matched=1 uniqueUas=1 callIdMatched=1 fromTagMatched=1"
+              << " uriTag=" << request.header(h_To).uri().exists(ExtensionParameter("tag"))
+              << " ack=" << (request.method() == ACK)
+              << " reinvite=" << (request.method() == INVITE));
+      dialog->mDialogSet.dispatch(normalized);
       return;
    }
 

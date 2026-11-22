@@ -1124,6 +1124,15 @@ Dialog::makeResponse(SipMessage& response, const SipMessage& request, int code)
       response.header(h_To).param(p_tag) = mId.getLocalTag();
    }
 
+   if (code == 200 && request.method() == INVITE &&
+       mDum.mDiagnosticPorts.load(std::memory_order_relaxed))
+   {
+      const SipMessage& diagnostic = response;
+      InfoLog(<< "F0 DUM response200=1 beforeDecorator=1 toTagSetByDum=1"
+              << " hasToTag=" << diagnostic.header(h_To).exists(p_tag)
+              << " localTagMatches=" << (diagnostic.header(h_To).param(p_tag) == mId.getLocalTag())
+              << " requestHadToTag=" << request.header(h_To).exists(p_tag));
+   }
    DebugLog ( << "Dialog::makeResponse: " << std::endl << std::endl << response);
 }
 

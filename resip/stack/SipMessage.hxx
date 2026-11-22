@@ -465,6 +465,9 @@ class SipMessage : public TransactionMessage
       const HeaderFieldValueList* getRawHeader(Headers::Type headerType) const;
       void setRawHeader(const HeaderFieldValueList* hfvs, Headers::Type headerType);
       const UnknownHeaders& getRawUnknownHeaders() const {return mUnknownHeaders;}
+      // Preserve wire spelling/cardinality that typed single-value headers discard.
+      bool hasCompactToHeader() const { return mCompactToHeader; }
+      bool hasMultipleToHeaders() const { return mRawToHeaderCount > 1; }
       /**
          Return the raw body string (if it exists). The returned HFV
          and its underlying memory is owned by the SipMessage, and may
@@ -676,6 +679,8 @@ class SipMessage : public TransactionMessage
       
       // !bwc! Indices into mHeaders
       short mHeaderIndices[Headers::MAX_HEADERS];
+      unsigned char mRawToHeaderCount = 0;
+      bool mCompactToHeader = false;
 
       // raw text corresponding to each unknown header
       UnknownHeaders mUnknownHeaders;
