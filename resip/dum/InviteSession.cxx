@@ -429,6 +429,8 @@ InviteSession::provideOffer(const Contents& offer,
       case Connected:
       case WaitingToOffer:
       case UAS_WaitingToOffer:
+         mOfferRetryCancelled = false;
+         mOfferRetryCount = 0;
          transition(SentReinvite);
          mDialog.makeRequest(*mLastLocalSessionModification, INVITE);
          startStaleReInviteTimer();
@@ -1367,6 +1369,7 @@ InviteSession::dispatch(const DumTimeout& timeout)
    }
    else if (timeout.type() == DumTimeout::Glare)
    {
+      if (timeout.seq() != mLastLocalSessionModification->header(h_CSeq).sequence()) return;
       if (mState == SentUpdateGlare)
       {
          transition(SentUpdate);
@@ -2510,6 +2513,16 @@ InviteSession::startRetransmit200Timer()
 void
 InviteSession::start491Timer()
 {
+   const bool establishedGlare = mState == SentReinviteGlare || mState == SentUpdateGlare ||
+                                 mState == SentReinviteNoOfferGlare;
+   if (establishedGlare &&
+       (mOfferRetryCancelled || (mOfferRetryLimit && mOfferRetryCount++ >= mOfferRetryLimit)))
+   {
+      transition(Connected);
+      mProposedLocalOfferAnswer.reset();
+      mDum.mInviteSessionHandler->onOfferRejected(getSessionHandle(), 0);
+      return;
+   }
    unsigned int seq = mLastLocalSessionModification->header(h_CSeq).sequence();
 
    if (dynamic_cast<ClientInviteSession*>(this))
@@ -2528,6 +2541,41 @@ InviteSession::start491Timer()
       DebugLog(<< "491 timer value: " << timer << "ms" << endl);
       mDum.addTimerMs(DumTimeout::Glare, timer, getBaseHandle(), seq);
    }
+}
+
+bool
+InviteSession::isReadyForOffer() const
+{
+   return mState == Connected && mCurrentRetransmit200 == 0;
+}
+
+bool
+InviteSession::cancelOfferRetry()
+{
+   const bool outstanding = mState == SentReinvite || mState == SentUpdate ||
+                            mState == SentReinviteNoOffer || mState == SentReinviteGlare ||
+                            mState == SentUpdateGlare || mState == SentReinviteNoOfferGlare;
+   mOfferRetryCancelled = outstanding;
+   if (mState == SentReinviteGlare || mState == SentUpdateGlare ||
+       mState == SentReinviteNoOfferGlare)
+   {
+      transition(Connected);
+      mProposedLocalOfferAnswer.reset();
+      mProposedEncryptionLevel = DialogUsageManager::None;
+      return true;
+   }
+   return isReadyForOffer();
+}
+
+void
+InviteSession::abandon()
+{
+   mOfferRetryCancelled = true;
+   ++mStaleReInviteTimerSeq;
+   ++mSessionTimerSeq;
+   mCurrentRetransmit200 = 0;
+   transition(Terminated);
+   mDum.destroy(this);
 }
 
 void 
@@ -2899,6 +2947,12 @@ InviteSession::toData(State state)
 void
 InviteSession::transition(State target)
 {
+   if (target == Connected)
+   {
+      mOfferRetryCancelled = false;
+      mOfferRetryCount = 0;
+      mOfferRetryLimit = 0;
+   }
    InfoLog (<< "Transition " << toData(mState) << " -> " << toData(target));
    mState = target;
 }

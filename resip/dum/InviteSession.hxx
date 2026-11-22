@@ -42,6 +42,13 @@ class InviteSession : public DialogUsage
           the state. */
       virtual void provideAnswer(const Contents& answer);
 
+      // Application deadlines may suppress glare retries, never erase a sent transaction.
+      bool cancelOfferRetry();
+      bool isReadyForOffer() const;
+      void setOfferRetryLimit(unsigned int limit) { mOfferRetryLimit = limit; }
+      // Transfer ownership to another access without sending BYE.
+      void abandon();
+
       /** Called to request that the far end provide an offer.  This will cause a 
           reinvite with no body to be sent.  */
       virtual void requestOffer();
@@ -369,6 +376,9 @@ class InviteSession : public DialogUsage
       Event toEvent(const SipMessage& msg, const Contents* offeranswer);
       
       State mState;
+      bool mOfferRetryCancelled = false;
+      unsigned int mOfferRetryCount = 0;
+      unsigned int mOfferRetryLimit = 0;
       NitState mNitState;
       NitState mServerNitState;
 
