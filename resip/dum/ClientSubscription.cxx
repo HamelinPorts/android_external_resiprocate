@@ -179,6 +179,7 @@ ClientSubscription::processResponse(const SipMessage& msg)
    }
    else if (!mEnded &&
             statusCode == 481 &&
+            !handler->handlesSubscriptionRecovery() &&
             msg.header(h_To).exists(p_tag) &&  // Only do this if we were re-subscribing
             msg.exists(h_Expires) && msg.header(h_Expires).value() > 0)
    {

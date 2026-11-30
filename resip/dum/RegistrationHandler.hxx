@@ -32,6 +32,10 @@ class ClientRegistrationHandler
       /// Registration retry interval is enabled in the Profile)
       virtual void onFailure(ClientRegistrationHandle, const SipMessage& response)=0;
 
+      /// Opt-in: retain a live binding after an answered liveness-only refresh.
+      /// The handler receives onFailure, but owns the next probe and lease deadline.
+      virtual bool isLivenessRefresh(ClientRegistrationHandle) const { return false; }
+
       /// Called when a TCP or TLS flow to the server has terminated.  This can be caused by socket
       /// errors, or missing CRLF keep alives pong responses from the server.
       //  Called only if clientOutbound is enabled on the UserProfile and the first hop server 

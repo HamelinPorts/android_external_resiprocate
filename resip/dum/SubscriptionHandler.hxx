@@ -25,6 +25,9 @@ class ClientSubscriptionHandler
       
       //subscription can be ended through a notify or a failure response.
       virtual void onTerminated(ClientSubscriptionHandle, const SipMessage* msg)=0;   
+      // Opt in when the application recreates terminated subscriptions itself.
+      // The default retains DUM's immediate 481 restart behavior.
+      virtual bool handlesSubscriptionRecovery() const { return false; }
       //not sure if this has any value - can be called for either a 200/SUBSCRIBE or a NOTIFY - whichever arrives first
       virtual void onNewSubscription(ClientSubscriptionHandle, const SipMessage& notify)=0;
 

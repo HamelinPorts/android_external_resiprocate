@@ -580,6 +580,23 @@ DialogSet::dispatch(const SipMessage& msg)
             }
             else if (request.header(h_To).exists(p_tag))
             {
+                // RFC 6665 4.1.2.4/4.4.1: the first NOTIFY may create the
+                // dialog before SUBSCRIBE's 2xx. DUM already matched Call-ID
+                // and our local tag; require the pending reg Event/id too.
+                const auto initial = getCreator() ? getCreator()->getLastRequest() : nullptr;
+                if ((mState == Initial || mState == ReceivedProvisional) && mDialogs.empty() &&
+                    initial && initial->method() == SUBSCRIBE &&
+                    initial->exists(h_Expires) && initial->header(h_Expires).value() > 0 &&
+                    initial->exists(h_Event) && request.exists(h_Event) &&
+                    initial->header(h_Event).value() == "reg" &&
+                    request.header(h_Event).value() == initial->header(h_Event).value() &&
+                    request.header(h_Event).exists(p_id) == initial->header(h_Event).exists(p_id) &&
+                    (!request.header(h_Event).exists(p_id) ||
+                     request.header(h_Event).param(p_id) == initial->header(h_Event).param(p_id)) &&
+                    request.header(h_From).exists(p_tag) && !request.header(h_From).param(p_tag).empty())
+                {
+                    break;
+                }
                 // We have a To tag, but don't have an existing dialog, we shouldn't be creating a new one, reject
                 auto response = std::make_shared<SipMessage>();
                 mDum.makeResponse(*response, msg, 481);

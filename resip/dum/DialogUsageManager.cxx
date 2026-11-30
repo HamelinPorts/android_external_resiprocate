@@ -562,6 +562,7 @@ DialogUsageManager::sendResponse(const SipMessage& response)
 {
    resip_assert(response.isResponse());
    mStack.send(response, this);
+   observeSubscription(response, SubscriptionStage::Queued);
 }
 
 std::shared_ptr<SipMessage>
@@ -1133,6 +1134,13 @@ void DialogUsageManager::outgoingProcess(std::unique_ptr<Message> message)
 void
 DialogUsageManager::sendUsingOutboundIfAppropriate(UserProfile& userProfile, std::unique_ptr<SipMessage> msg)
 {
+   std::unique_ptr<SipMessage> diagnostic;
+   try
+   {
+      if (mSubscriptionObserver && msg->method() == SUBSCRIBE)
+         diagnostic.reset(new SipMessage(*msg));
+   }
+   catch (...) {} // Diagnostics must not prevent sending.
    //a little inefficient, branch parameter might be better
    DialogId id(*msg);
    if (userProfile.hasOutboundProxy() && 
@@ -1180,6 +1188,7 @@ DialogUsageManager::sendUsingOutboundIfAppropriate(UserProfile& userProfile, std
          mStack.send(std::move(msg), this);
       }
    }
+   if (diagnostic) observeSubscription(*diagnostic, SubscriptionStage::Queued);
 }
 
 
@@ -1386,6 +1395,7 @@ DialogUsageManager::internalProcess(std::unique_ptr<Message> msg)
       if (pong)
       {
          DebugLog(<< "keepalive pong received from " << pong->getFlow());
+         if (mKeepalivePongObserver) mKeepalivePongObserver(pong->getFlow());
          if (mKeepAliveManager.get())
          {
             mKeepAliveManager->receivedPong(pong->getFlow());
@@ -2163,6 +2173,18 @@ DialogUsageManager::findMissingToTagDialog(const SipMessage& request)
 void
 DialogUsageManager::processRequest(const SipMessage& request)
 {
+   // Lazy parsing can consume the first parse exception. Never parse the input
+   // for diagnostics: DUM must encounter malformed headers in its usual order.
+   const auto method = request.header(h_RequestLine).method();
+   if (mSubscriptionObserver && (method == SUBSCRIBE || method == NOTIFY))
+   {
+      try
+      {
+         SipMessage diagnostic(request);
+         observeSubscription(diagnostic, SubscriptionStage::Received);
+      }
+      catch (...) {} // Copy/allocation failures affect diagnostics only.
+   }
    DebugLog ( << "DialogUsageManager::processRequest: " << request.brief());
 
    if (mShutdownState != Running && mShutdownState != ShutdownRequested)
@@ -2368,6 +2390,7 @@ DialogUsageManager::processResponse(const SipMessage& response)
       if (ds)
       {
          DebugLog ( << "DialogUsageManager::processResponse: " << std::endl << std::endl << response.brief());
+         observeSubscription(response, SubscriptionStage::Received);
          ds->dispatch(response);
       }
       else
@@ -2834,3 +2857,15 @@ DialogUsageManager::setAdvertisedCapabilities(SipMessage& msg, const std::shared
  * <http://www.vovida.org/>.
  *
  */
+
+void
+DialogUsageManager::observeSubscription(const SipMessage& message, SubscriptionStage stage) noexcept
+{
+   if (!mSubscriptionObserver) return;
+   try
+   {
+      const MethodTypes method = message.header(h_CSeq).method();
+      if (method == SUBSCRIBE || method == NOTIFY) mSubscriptionObserver(message, stage);
+   }
+   catch (...) {} // Observation has no ownership or protocol effect.
+}

@@ -321,7 +321,18 @@ ClientRegistration::internalRequestRefresh(uint32_t expires)
    }
    mLastRequest->header(h_Expires).value()=mRegistrationTime;
 
-   send(mLastRequest);
+   if(mDum.mClientRegistrationHandler->isLivenessRefresh(getHandle()))
+   {
+      // NonDialogUsage::send clears Service-Route for REGISTER. A probe
+      // must leave the still-live registration's routing in place.
+      NameAddrs routes = getUserProfile()->getServiceRoute();
+      send(mLastRequest);
+      getUserProfile()->setServiceRoute(routes);
+   }
+   else
+   {
+      send(mLastRequest);
+   }
 }
 
 const NameAddrs&
@@ -622,6 +633,15 @@ ClientRegistration::dispatch(const SipMessage& msg)
       }
       else
       {
+         if(mState == Refreshing && !mEndWhenDone && whenExpires() > 0 && msg.isFromWire()
+            && mDum.mClientRegistrationHandler->isLivenessRefresh(getHandle()))
+         {
+            // Keep the original lease, authentication, routes and refresh timer.
+            mState = Registered;
+            mUserRefresh = false;
+            mDum.mClientRegistrationHandler->onFailure(getHandle(), msg);
+            return;
+         }
          if((mState == Adding || mState == Refreshing) && !mEndWhenDone)
          {
             if (code == 423) // interval too short

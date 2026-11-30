@@ -6,6 +6,7 @@
 #include <map>
 #include <utility>
 #include <atomic>
+#include <functional>
 
 #include "resip/stack/Headers.hxx"
 #include "resip/dum/EventDispatcher.hxx"
@@ -344,6 +345,13 @@ class DialogUsageManager : public HandleManager, public TransactionUser
       //ServerAuthManager is now a DumFeature; setServerAuthManager is a special
       //case of addFeature; the ServerAuthManager should always be the first
       //feature in the chain.
+      // Observation only, installed before processing; faults cannot affect SIP.
+      enum class SubscriptionStage { Received, Queued };
+      using SubscriptionObserver = std::function<void(const SipMessage&, SubscriptionStage)>;
+      void setSubscriptionObserver(SubscriptionObserver observer) { mSubscriptionObserver = std::move(observer); }
+      using KeepalivePongObserver = std::function<void(const Tuple&)>;
+      void setKeepalivePongObserver(KeepalivePongObserver observer) { mKeepalivePongObserver = std::move(observer); }
+
       void addIncomingFeature(std::shared_ptr<DumFeature> feat);
       void addOutgoingFeature(std::shared_ptr<DumFeature> feat);
 
@@ -476,6 +484,7 @@ class DialogUsageManager : public HandleManager, public TransactionUser
 
       void processRequest(const SipMessage& request);
       void logIncomingDialogDiagnostic(const SipMessage& request);
+      void observeSubscription(const SipMessage& message, SubscriptionStage stage) noexcept;
       Dialog* findMissingToTagDialog(const SipMessage& request);
       void processResponse(const SipMessage& response);
       bool validateRequestURI(const SipMessage& request);
@@ -516,6 +525,8 @@ class DialogUsageManager : public HandleManager, public TransactionUser
       
       typedef HashMap<DialogSetId, DialogSet*> DialogSetMap;
       DialogSetMap mDialogSetMap;
+      SubscriptionObserver mSubscriptionObserver;
+      KeepalivePongObserver mKeepalivePongObserver;
       std::atomic<unsigned int> mDiagnosticPorts{0};
       std::atomic<bool> mMissingToTagInterop{false};
 
