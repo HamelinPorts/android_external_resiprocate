@@ -98,6 +98,7 @@ class NameAddr : public ParserCategory
    protected:
       bool mustQuoteDisplayName() const;
       void adjustDisplayNameIfNeeded();
+      void moveTelTagToHeader();
 
       bool mAllContacts;
       Uri mUri;

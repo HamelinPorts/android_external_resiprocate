@@ -278,9 +278,68 @@ NameAddr::parse(ParseBuffer& pb)
             ParseBuffer pb2(*mUnknownUriParametersBuffer);
             parseParameters(pb2);
          }
+         else if (mUri.scheme() == Symbols::Tel && !mUri.userParameters().empty())
+         {
+            moveTelTagToHeader();
+         }
       }
    }
    parseParameters(pb);
+}
+
+// RFC 3261 §20.10: without angle brackets, the parameters after the URI are
+// header parameters. The tel parser keeps them all as user parameters, which
+// hides a dialog tag from dialog matching. RFC 3966 defines no tel parameter
+// of that name, so the tag moves to the header; the rest stays on the URI.
+void
+NameAddr::moveTelTagToHeader()
+{
+   const Data& params = mUri.userParameters();
+   Data kept;
+   Data moved;
+   ParseBuffer pb(params.data(), params.size());
+   while (!pb.eof())
+   {
+      const char* start = pb.position();
+      pb.skipToChar(Symbols::SEMI_COLON[0]);
+      Data param;
+      pb.data(param, start);
+      if (!pb.eof())
+      {
+         pb.skipChar();
+      }
+      if (param.empty())
+      {
+         continue;
+      }
+      ParseBuffer namePb(param.data(), param.size());
+      const char* nameStart = namePb.skipWhitespace();
+      namePb.skipToOneOf(ParseBuffer::Whitespace, Symbols::EQUALS);
+      Data name;
+      namePb.data(name, nameStart);
+      if (isEqualNoCase(name, Data("tag")))
+      {
+         moved += Symbols::SEMI_COLON;
+         moved += param;
+      }
+      else
+      {
+         if (!kept.empty())
+         {
+            kept += Symbols::SEMI_COLON;
+         }
+         kept += param;
+      }
+   }
+   if (moved.empty())
+   {
+      return;
+   }
+   mUri.userParameters() = kept;
+   resip_assert(!mUnknownUriParametersBuffer);
+   mUnknownUriParametersBuffer = new Data(moved);
+   ParseBuffer header(*mUnknownUriParametersBuffer);
+   parseParameters(header);
 }
 
 EncodeStream&
